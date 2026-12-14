@@ -1,11 +1,13 @@
 // Media kit (owner and full-access staff only; other employees never see it): the rate-card PDFs and private share links for advertisers.
 //   Files: each PDF is kept in KV (kit:file:<id>) with a first-page cover picture (kit:cover:<id>);
 //   the details are in D1 (kit_files). Nothing about the kit is in the public app.
-//   Links: /k/<token> is a branded page made for one advertiser, showing only the kits picked for them.
+//   Links: /k/<token> is a branded website page made for one advertiser (kitSite.ts; its words and rates
+//   are in KV "kit:content"), showing only the kits picked for them.
 //   It stops working on its expiry date or when the owner stops it. Opens, page views and downloads
 //   are logged (link previews made by WhatsApp and other apps are not counted), and the first open
 //   and first download send a notification to the owner's phone.
 import type { Env } from './index.ts'
+import { SITE_STYLE, siteBody, type KitContent } from './kitSite.ts'
 import { toOwners, type Who } from './owner.ts'
 
 const MAX_PDF = 20 * 1024 * 1024
@@ -359,7 +361,7 @@ footer p{margin:4px 0}
 @media (max-width:640px){.hero{padding:30px 0 84px}.contact{grid-template-columns:1fr}.top img{height:32px}.vbar .hide-s{display:none}}
 `
 
-function shell(title: string, body: string, head = '', logo = '') {
+function page(title: string, head: string, style: string, fonts: string, body: string) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow,noarchive">
@@ -367,11 +369,19 @@ function shell(title: string, body: string, head = '', logo = '') {
 <meta name="theme-color" content="#141416">
 <title>${esc(title)}</title>${head}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
-<style>${STYLE}</style></head><body>
-<header class="top"><div class="wrap"><img src="${esc(logo)}" alt="Realty &amp; More" width="66" height="38"><span class="conf">Confidential</span></div></header>
-${body}</body></html>`
+<link href="https://fonts.googleapis.com/css2?${fonts}&display=swap" rel="stylesheet">
+<style>${style}</style></head><body>${body}</body></html>`
 }
+
+const shell = (title: string, body: string, head = '', logo = '') =>
+  page(
+    title,
+    head,
+    STYLE,
+    'family=Inter:wght@400;500;600&family=Playfair+Display:wght@600;700',
+    `<header class="top"><div class="wrap"><img src="${esc(logo)}" alt="Realty &amp; More" width="66" height="38"><span class="conf">Confidential</span></div></header>
+${body}`,
+  )
 
 const html = (s: string, status = 200) => new Response(s, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' } })
 
@@ -388,50 +398,8 @@ function contactBlock(s: KitSettings): string {
 <div class="btns">${btns.join('')}</div></section>`
 }
 
-export async function kitPage(env: Env, req: Request, token: string, ctx: ExecutionContext): Promise<Response> {
-  const [state, s] = await Promise.all([openLink(env, token), kitSettings(env)])
-  const logo = `${env.APP_URL}brand/logo_white.png`
-  if ('gone' in state) {
-    const msg =
-      state.gone === 'expired' ? 'This media kit link has expired.' : state.gone === 'stopped' ? 'This media kit link is no longer active.' : 'This media kit link is not valid.'
-    return html(
-      shell(
-        'Realty & More Media Kit',
-        `<main class="wrap"><div class="gone"><p class="eyebrow">Realty &amp; More</p><h1>${msg}</h1><p class="meta">For the latest media kit and rates, please get in touch with us.</p></div>${contactBlock(s)}</main>
-<footer><p>© Realty &amp; More · <a href="https://realtynmore.com">realtynmore.com</a></p></footer>`,
-        '',
-        logo,
-      ),
-      state.gone === 'missing' ? 404 : 410,
-    )
-  }
-  const { link, files } = state
-  ctx.waitUntil(track(env, req, link, 'open').catch(() => {}))
-  const base = new URL(req.url).origin
-  const cover = files.find((f) => f.has_cover)
-  const ogTitle = `Realty & More Media Kit · Prepared for ${link.company}`
-  const head = `
-<meta property="og:type" content="website"><meta property="og:site_name" content="Realty &amp; More">
-<meta property="og:title" content="${esc(ogTitle)}">
-<meta property="og:description" content="Advertising and partnership offerings across print, digital, video and podcasts.">
-${cover ? `<meta property="og:image" content="${esc(`${base}/k/${link.token}/c/${cover.id}`)}">` : ''}
-<meta name="twitter:card" content="summary_large_image">`
-  const cards = files
-    .map(
-      (f) => `<article class="kit">
-<button class="cover" data-view="${f.id}" data-title="${esc(f.title)}" aria-label="View ${esc(f.title)}" style="${f.has_cover ? `background-image:url('/k/${link.token}/c/${f.id}')` : ''}"><span>View</span></button>
-<div class="kit-body"><h2>${esc(f.title)}</h2><p class="meta">${f.pages ? `${f.pages} pages · ` : ''}PDF · ${sizeOf(f.size)}</p>
-<div class="btns"><button class="btn primary" data-view="${f.id}" data-title="${esc(f.title)}">View</button><a class="btn" href="/k/${link.token}/f/${f.id}?dl=1" download>Download</a></div></div></article>`,
-    )
-    .join('')
-  const body = `<section class="hero"><div class="wrap">
-<p class="eyebrow">Media Kit · Advertising &amp; Partnerships</p>
-<h1>Partner with Realty &amp; More</h1>
-<p class="for">Prepared for <strong>${esc(link.company)}</strong>${link.person ? ` · Attention: ${esc(link.person)}` : ''}</p>
-<p class="intro">${esc(s.intro)}</p></div></section>
-<main class="wrap"><section class="kits">${cards}</section>${contactBlock(s)}</main>
-<footer><p>Shared privately with ${esc(link.company)} · valid until ${istDay(link.expires_at)}</p><p>Rates and availability are subject to confirmation. © Realty &amp; More · <a href="https://realtynmore.com">realtynmore.com</a></p></footer>
-<div id="viewer" hidden role="dialog" aria-modal="true" aria-label="Media kit">
+/** The in-page PDF reader, opened by any button with data-view. */
+const viewerBlock = (token: string) => `<div id="viewer" hidden role="dialog" aria-modal="true" aria-label="Media kit">
 <div class="vbar"><strong id="vtitle"></strong><span id="count"></span><a id="vdl" class="btn" download>Download</a><button id="vclose" class="btn" type="button">Close</button></div>
 <div id="pages"></div></div>
 <script type="module">
@@ -449,7 +417,7 @@ function close() {
   if (location.hash === '#view') history.back()
 }
 async function open(id, title) {
-  const src = '/k/${link.token}/f/' + id
+  const src = '/k/${token}/f/' + id
   document.getElementById('vtitle').textContent = title
   document.getElementById('vdl').href = src + '?dl=1'
   P.innerHTML = '<p class="vmsg">Opening…</p>'; C.textContent = ''
@@ -492,6 +460,56 @@ document.getElementById('vclose').addEventListener('click', close)
 addEventListener('popstate', () => { if (!V.hidden) close() })
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !V.hidden) close() })
 </script>`
+
+export async function kitPage(env: Env, req: Request, token: string, ctx: ExecutionContext): Promise<Response> {
+  const [state, s, content] = await Promise.all([openLink(env, token), kitSettings(env), env.SUBS.get<KitContent>('kit:content', 'json').catch(() => null)])
+  const logo = `${env.APP_URL}brand/logo_white.png`
+  if ('gone' in state) {
+    const msg =
+      state.gone === 'expired' ? 'This media kit link has expired.' : state.gone === 'stopped' ? 'This media kit link is no longer active.' : 'This media kit link is not valid.'
+    return html(
+      shell(
+        'Realty & More Media Kit',
+        `<main class="wrap"><div class="gone"><p class="eyebrow">Realty &amp; More</p><h1>${msg}</h1><p class="meta">For the latest media kit and rates, please get in touch with us.</p></div>${contactBlock(s)}</main>
+<footer><p>© Realty &amp; More · <a href="https://realtynmore.com">realtynmore.com</a></p></footer>`,
+        '',
+        logo,
+      ),
+      state.gone === 'missing' ? 404 : 410,
+    )
+  }
+  const { link, files } = state
+  ctx.waitUntil(track(env, req, link, 'open').catch(() => {}))
+  const base = new URL(req.url).origin
+  const cover = files.find((f) => f.has_cover)
+  const ogTitle = `Realty & More Media Kit · Prepared for ${link.company}`
+  const head = `
+<meta property="og:type" content="website"><meta property="og:site_name" content="Realty &amp; More">
+<meta property="og:title" content="${esc(ogTitle)}">
+<meta property="og:description" content="Advertising and partnership offerings across print, digital, video and podcasts.">
+${cover ? `<meta property="og:image" content="${esc(`${base}/k/${link.token}/c/${cover.id}`)}">` : ''}
+<meta name="twitter:card" content="summary_large_image">`
+  if (content?.sections?.length) {
+    const site = siteBody({ link, files, settings: s, content, appUrl: env.APP_URL, until: istDay(link.expires_at), sizeOf, viewer: viewerBlock(link.token) })
+    return html(page(`Media kit for ${link.company}: Realty & More`, head, SITE_STYLE, 'family=Inter:wght@400;500;600;700&family=Roboto+Slab:wght@700;800', site))
+  }
+  // No website content saved yet: the simple page with the PDFs.
+  const cards = files
+    .map(
+      (f) => `<article class="kit">
+<button class="cover" data-view="${f.id}" data-title="${esc(f.title)}" aria-label="View ${esc(f.title)}" style="${f.has_cover ? `background-image:url('/k/${link.token}/c/${f.id}')` : ''}"><span>View</span></button>
+<div class="kit-body"><h2>${esc(f.title)}</h2><p class="meta">${f.pages ? `${f.pages} pages · ` : ''}PDF · ${sizeOf(f.size)}</p>
+<div class="btns"><button class="btn primary" data-view="${f.id}" data-title="${esc(f.title)}">View</button><a class="btn" href="/k/${link.token}/f/${f.id}?dl=1" download>Download</a></div></div></article>`,
+    )
+    .join('')
+  const body = `<section class="hero"><div class="wrap">
+<p class="eyebrow">Media Kit · Advertising &amp; Partnerships</p>
+<h1>Partner with Realty &amp; More</h1>
+<p class="for">Prepared for <strong>${esc(link.company)}</strong>${link.person ? ` · Attention: ${esc(link.person)}` : ''}</p>
+<p class="intro">${esc(s.intro)}</p></div></section>
+<main class="wrap"><section class="kits">${cards}</section>${contactBlock(s)}</main>
+<footer><p>Shared privately with ${esc(link.company)} · valid until ${istDay(link.expires_at)}</p><p>Rates and availability are subject to confirmation. © Realty &amp; More · <a href="https://realtynmore.com">realtynmore.com</a></p></footer>
+${viewerBlock(link.token)}`
   return html(shell(`Media Kit · ${link.company} · Realty & More`, body, head, logo))
 }
 

@@ -1,3 +1,4 @@
+import { sectionsFor, type KitContent } from './kitSite.ts'
 import { describe, expect, it } from 'vitest'
 import { buildPushPayload } from '@block65/webcrypto-web-push'
 import { buildNotices, isValidSubscription, matching, newSince, type NewsItem } from './index.ts'
@@ -977,5 +978,16 @@ describe('monthly report email', () => {
     expect(mail.html).toContain('Vimal Singh was absent 4 working days')
     expect(mail.text).toContain('64 stories')
     if (process.env.MONTH_PREVIEW) (await import('node:fs')).writeFileSync(process.env.MONTH_PREVIEW, mail.html)
+  })
+})
+
+describe('media kit website page', () => {
+  const content = { updatedAt: '2026-12-14T12:00:00.000Z', sections: [{ id: 'mag', files: ['magazine1'] }, { id: 'web', files: ['digital1'] }] } as unknown as KitContent
+  const ids = (files: { id: string; updated_at: string }[]) => sectionsFor(content, files).map((s) => s.id)
+  it('shows only the rates of the PDFs picked for the link', () => {
+    expect(ids([{ id: 'magazine1', updated_at: '2026-10-28T00:00:00.000Z' }])).toEqual(['mag'])
+  })
+  it('hides rates that are older than their PDF', () => {
+    expect(ids([{ id: 'magazine1', updated_at: '2026-10-28T00:00:00.000Z' }, { id: 'digital1', updated_at: '2026-12-20T00:00:00.000Z' }])).toEqual(['mag'])
   })
 })
